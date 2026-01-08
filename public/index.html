@@ -1,0 +1,173 @@
+<script>window.API_BASE = 'http://127.0.0.1:3000';</script>
+
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Products CRUD</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; margin: 20px; }
+    h1 { margin: 0 0 12px; }
+    form, .toolbar { display: grid; gap: 10px; max-width: 520px; margin: 14px 0; }
+    input, button, select { padding: 8px 10px; font-size: 14px; }
+    table { border-collapse: collapse; width: 100%; margin-top: 16px; }
+    th, td { padding: 8px; border-bottom: 1px solid #ddd; text-align: left; }
+    .row-actions button { margin-right: 6px; }
+    .muted { color: #777; }
+    .pagination { margin-top: 10px; display: flex; align-items: center; gap: 8px; }
+    .error { color: #b00020; margin-top: 8px; }
+    .ok { color: #007a1f; margin-left: 6px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  </style>
+</head>
+<body>
+  <h1>Products</h1>
+
+  <div class="toolbar grid2">
+    <div>
+      <input id="q" placeholder="Cari nama..." />
+    </div>
+    <div>
+      <select id="limit">
+        <option>5</option><option selected>10</option><option>20</option><option>50</option>
+      </select>
+      <button id="btnSearch">Cari</button>
+      <button id="btnReset" type="button">Reset</button>
+    </div>
+  </div>
+
+  <form id="form">
+    <input type="hidden" id="id" />
+    <input id="nama" placeholder="Nama produk" required />
+    <input id="harga" type="number" min="1" placeholder="Harga" required />
+    <div>
+      <button type="submit" id="btnSave">Simpan</button>
+      <span id="msg" class="ok"></span>
+    </div>
+    <div id="err" class="error"></div>
+  </form>
+
+  <table>
+    <thead>
+      <tr><th>ID</th><th>Nama</th><th>Harga</th><th></th></tr>
+    </thead>
+    <tbody id="rows"><tr><td colspan="4" class="muted">Memuat...</td></tr></tbody>
+  </table>
+
+  <div class="pagination">
+    <button id="prev">&laquo; Prev</button>
+    <span id="pageInfo" class="muted"></span>
+    <button id="next">Next &raquo;</button>
+  </div>
+
+<script>
+/**
+ * ==== KONFIGURASI BASE URL API ====
+ * Sesuaikan dengan backend-nya:
+ * - Laravel    -> 'http://127.0.0.1:8000/api'
+ * - Node.js    -> 'http://127.0.0.1:3000'
+ * - Flask      -> 'http://127.0.0.1:5000'
+ * - Go         -> 'http://127.0.0.1:8080'
+ */
+const API_BASE = window.API_BASE || 'http://127.0.0.1:3000'; // default Node
+
+let state = { page: 1, limit: 10, q: '' };
+
+const $ = (s)=>document.querySelector(s);
+const rowsEl = $('#rows'), pageInfo = $('#pageInfo');
+const qEl = $('#q'), limitEl = $('#limit'), msgEl = $('#msg'), errEl = $('#err');
+
+async function fetchJSON(url, opts = {}) {
+  const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) throw { status: res.status, data };
+  return data;
+}
+
+async function load() {
+  msgEl.textContent = ''; errEl.textContent = '';
+  const { page, limit, q } = state;
+  const u = new URL(API_BASE + '/products');
+  u.searchParams.set('page', page);
+  u.searchParams.set('limit', limit);
+  if (q) u.searchParams.set('q', q);
+
+  try {
+    const data = await fetchJSON(u.toString());
+    const items = Array.isArray(data) ? data : data.data; // handle backend yg belum paging
+    const total = data.total ?? items.length;
+    const totalPages = data.totalPages ?? 1;
+
+    rowsEl.innerHTML = items.length
+      ? items.map(x => `
+        <tr>
+          <td>${x.id}</td>
+          <td>${x.nama ?? x.name}</td>
+          <td>${x.harga ?? x.price}</td>
+          <td class="row-actions">
+            <button onclick="editRow(${x.id}, '${(x.nama ?? x.name+"").replace(/'/g,"&#39;")}', '${x.harga ?? x.price}')">Edit</button>
+            <button onclick="delRow(${x.id})">Hapus</button>
+          </td>
+        </tr>`).join('')
+      : `<tr><td colspan="4" class="muted">Tidak ada data</td></tr>`;
+
+    pageInfo.textContent = `Hal ${state.page} / ${totalPages} • Total ${total}`;
+    $('#prev').disabled = state.page <= 1;
+    $('#next').disabled = state.page >= totalPages;
+  } catch (e) {
+    console.error(e);
+    rowsEl.innerHTML = `<tr><td colspan="4" class="error">Gagal memuat data (${e.status || 'ERR'})</td></tr>`;
+  }
+}
+
+window.editRow = (id, nama, harga) => {
+  $('#id').value = id;
+  $('#nama').value = nama;
+  $('#harga').value = harga;
+  $('#nama').focus();
+};
+
+window.delRow = async (id) => {
+  if (!confirm('Hapus produk #' + id + '?')) return;
+  try {
+    await fetchJSON(`${API_BASE}/products/${id}`, { method: 'DELETE' });
+    msgEl.textContent = `Produk ${id} dihapus.`;
+    load();
+  } catch (e) { errEl.textContent = (e.data?.error || e.data?.message || 'Gagal hapus'); }
+};
+
+$('#form').addEventListener('submit', async (ev) => {
+  ev.preventDefault(); msgEl.textContent=''; errEl.textContent='';
+  const id = $('#id').value;
+  const body = JSON.stringify({ nama: $('#nama').value.trim(), harga: Number($('#harga').value) });
+  try {
+    if (id) {
+      await fetchJSON(`${API_BASE}/products/${id}`, { method: 'PUT', body });
+      msgEl.textContent = 'Berhasil update.';
+    } else {
+      await fetchJSON(`${API_BASE}/products`, { method: 'POST', body });
+      msgEl.textContent = 'Berhasil tambah.';
+    }
+    $('#form').reset();
+    load();
+  } catch (e) {
+    errEl.textContent = (e.data?.error || e.data?.message || 'Gagal simpan');
+  }
+});
+
+$('#btnSearch').onclick = () => {
+  state.q = qEl.value.trim(); state.limit = Number(limitEl.value); state.page = 1; load();
+};
+$('#btnReset').onclick = () => { qEl.value=''; state.q=''; state.page=1; load(); };
+$('#prev').onclick = () => { if (state.page>1){ state.page--; load(); } };
+$('#next').onclick = () => { state.page++; load(); };
+
+limitEl.addEventListener('change', ()=>{ state.limit = Number(limitEl.value); state.page=1; load(); });
+
+load();
+</script>
+</body>
+</html>
